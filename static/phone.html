@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>دسته شمشیر</title>
+<style>
+  body{margin:0;min-height:100dvh;display:flex;flex-direction:column;gap:14px;padding:20px;box-sizing:border-box;
+       background:#10131a;color:#e8ecf4;font-family:system-ui,sans-serif;text-align:center;
+       user-select:none;-webkit-user-select:none;touch-action:none}
+  button{font:inherit;font-size:1.3rem;border:0;border-radius:16px;padding:18px;background:#2b3447;color:inherit}
+  #start{background:#3b6cf6}
+  #cal{flex:1;background:#1f8a5b;font-size:1.8rem}
+  p{margin:0;line-height:1.9;color:#aab3c5}
+</style>
+</head>
+<body>
+  <p>گوشی را مثل دسته‌ی شمشیر بگیر: بالای گوشی = جهت تیغه.</p>
+  <button id="start">شروع سنسور</button>
+  <button id="cal" disabled>تنظیم مرکز<br><small>بالای گوشی رو به لپ‌تاپ</small></button>
+  <button id="ar" hidden>حرکت کامل x y z (دوربین)</button>
+  <p id="status">آماده</p>
+  <pre id="xyz" dir="ltr">x y z: -</pre>
+<script>
+const $ = id => document.getElementById(id);
+const notes = [];                                   // sent once the socket is open
+const note = t => { notes.push(t); flush(); };
+function flush() {
+  while (notes.length && ws?.readyState === 1) ws.send(JSON.stringify({ type: 'log', text: notes.shift() }));
+}
+const status = t => { $('status').textContent = t; note(t); };
+let ws, latest = null, sending = false, gotData = false;
+let acc = [0, 0, 0];
+// iPhone reports acceleration with the opposite sign to Android
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+
+// linear acceleration (gravity removed), in the phone's own axes, m/s^2
+function onMotion(e) {
+  const a = e.acceleration;
+  if (!a || a.x === null) return;
+  const s = isIOS ? -1 : 1;
+  acc = [s * a.x, s * a.y, s * a.z];
+}
+
+function connect() {
+  ws = new WebSocket(`wss://${location.host}/ws?role=phone`);
+  ws.onopen = () => {
+    status('وصل شد');
+    note(`${navigator.userAgent} | xr=${!!navigator.xr}`);
+    flush();
+  };
+  ws.onclose = () => { status('قطع شد، تلاش دوباره…'); setTimeout(connect, 1000); };
+}
+
+function onOrientation(e) {
+  if (e.alpha === null) return;
+  gotData = true;
+  latest = { type: 'ori', a: e.alpha, b: e.beta, g: e.gamma, acc };
+}
+
+function pump() {
+  // one message per frame; skip if the network is behind, so no lag builds up
+  if (!xrSession && latest && ws.readyState === 1 && ws.bufferedAmount < 512) {
+    ws.send(JSON.stringify(latest));
+    latest = null;
+  }
+  requestAnimationFrame(pump);
+}
+
+$('start').onclick = async () => {
+  if (!window.isSecureContext) return status('صفحه باید با https باز شود');
+  if (!window.DeviceOrientationEvent) return status('این مرورگر سنسور جهت ندارد');
+  // iPhone asks permission; both requests must start directly from the tap
+  const asks = [window.DeviceOrientationEvent, window.DeviceMotionEvent]
+    .filter(E => typeof E?.requestPermission === 'function')
+    .map(E => E.requestPermission());
+  if ((await Promise.all(asks)).some(r => r !== 'granted'))
+    return status('اجازه‌ی سنسور داده نشد');
+  addEventListener('devicemotion', onMotion);
+  addEventListener('deviceorientation', onOrientation);
+  if (!sending) { sending = true; pump(); }
+  $('start').disabled = true;
+  $('cal').disabled = false;
+  navigator.wakeLock?.request('screen').catch(() => {});
+  setTimeout(() => { if (!gotData) status('داده‌ای از سنسور نمی‌آید (ژیروسکوپ؟)'); }, 1500);
+};
+
+$('cal').onclick = () => {
+  if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'calibrate' }));
+  navigator.vibrate?.(40);
+};
+
+// ---- real position: WebXR (Android + ARCore). The camera tracks the phone. ----
+let xrSession = null;
+if (!navigator.xr) status('مرورگر WebXR ندارد؛ x y z در دسترس نیست');
+navigator.xr?.isSessionSupported('immersive-ar').then(ok => {
+  note(`immersive-ar supported=${ok}`);
+  $('ar').hidden = !ok;
+  if (!ok) status('این گوشی ردگیری AR ندارد؛ فقط چرخش و ضربه');
+}).catch(e => status('خطای AR: ' + e.message));
+
+async function startAR() {
+  const session = await navigator.xr.requestSession('immersive-ar', {
+    requiredFeatures: ['local'],
+    optionalFeatures: ['dom-overlay'],
+    domOverlay: { root: document.body }
+  });
+  const gl = document.createElement('canvas').getContext('webgl', { xrCompatible: true });
+  await gl.makeXRCompatible();
+  session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+  const space = await session.requestReferenceSpace('local');
+  xrSession = session;
+  $('ar').textContent = 'خاموش‌کردن ردگیری';
+  session.addEventListener('end', () => {
+    xrSession = null;
+    $('ar').textContent = 'حرکت کامل x y z (دوربین)';
+    status('ردگیری خاموش شد');
+  });
+  let lost = null;
+  const frame = (_time, xrFrame) => {
+    session.requestAnimationFrame(frame);
+    const pose = xrFrame.getViewerPose(space);
+    const bad = !pose || pose.emulatedPosition;
+    if (bad !== lost) {
+      lost = bad;
+      status(bad ? 'ردگیری گم شد: دوربین را به جای روشن و پرجزئیات بگیر' : 'ردگیری فعال است');
+    }
+    if (bad || ws.readyState !== 1 || ws.bufferedAmount > 512) return;
+    const { position: p, orientation: o } = pose.transform;
+    $('xyz').textContent = `x ${p.x.toFixed(2)}\ny ${p.y.toFixed(2)}\nz ${p.z.toFixed(2)}`;
+    ws.send(JSON.stringify({ type: 'pose', q: [o.x, o.y, o.z, o.w], p: [p.x, p.y, p.z] }));
+  };
+  session.requestAnimationFrame(frame);
+}
+
+$('ar').onclick = () => {
+  if (xrSession) return xrSession.end();
+  startAR().catch(e => status('AR شروع نشد: ' + e.message));
+};
+
+connect();
+</script>
+</body>
+</html>

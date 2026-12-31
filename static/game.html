@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Phone Sword</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0d1017;font-family:system-ui,sans-serif;color:#e8ecf4}
+  canvas{display:block}
+  #hud{position:fixed;top:12px;right:12px;background:#000a;padding:12px 16px;border-radius:12px;line-height:1.9;font-size:14px}
+  kbd{background:#333b4d;border-radius:4px;padding:0 6px;direction:ltr;display:inline-block}
+</style>
+<script type="importmap">
+{ "imports": { "three": "/static/vendor/three.module.js",
+               "three/addons/": "/static/vendor/addons/" } }
+</script>
+</head>
+<body>
+<div id="hud">
+  <div id="status">در حال اتصال…</div>
+  <div id="xyz" dir="ltr">x y z: -</div>
+  <div>مدل خودت: فایل GLB را بکش و روی صفحه رها کن</div>
+  <div id="model">مدل: شمشیر موقت</div>
+  <div><kbd>V</kbd> وب‌کم (x y z) · <kbd>C</kbd> تنظیم مرکز · <kbd>F</kbd> برعکس‌کردن تیغه · <kbd>R</kbd> چرخاندن لبه · <kbd>M</kbd> حرکت دست · <kbd>P</kbd> ضربه · <kbd>+</kbd><kbd>-</kbd> مقدار حرکت</div>
+</div>
+<script type="module" src="/static/game.js"></script>
+</body>
+</html>
